@@ -101,6 +101,7 @@ func TestLite(t *testing.T) {
 	if w.Code != 200 || entries[0].Attempts != 2 || routeAccounts()[0] != target {
 		t.Fatal("failover", w.Code, entries[0])
 	}
+	t.Run("balance", testBalance)
 	if admin("/remove?id="+id, "") != 200 || preferred != "" || len(routeAccounts()) != 1 {
 		t.Fatal("remove")
 	}
@@ -128,5 +129,54 @@ func TestLite(t *testing.T) {
 		if strings.Contains(w.Body.String(), hidden) {
 			t.Fatal("unexpected preset model", hidden, w.Body.String())
 		}
+	}
+	for _, stream := range []bool{true, false} {
+		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(fmt.Sprintf(`{"model":"test","input":"hello","stream":%t}`, stream)))
+		req.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		serve(w, req)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"text":"hello"`) || strings.Contains(w.Body.String(), "event: response.completed") != stream {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}
+
+func testBalance(t *testing.T) {
+	before := next.Load()
+	var calls atomic.Int32
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n == 3 || n > 4 {
+			w.WriteHeader(403)
+			return
+		}
+		fmt.Fprint(w, `{"code":0,"data":{"Response":{"Data":{"Accounts":[{"CapacityRemain":37,"CapacitySize":100,"CapacityUnit":"credits"}]}}}}`)
+	}))
+	defer billing.Close()
+	old := up
+	defer func() { up = old }()
+	up = &upstream.Client{BillingBaseCN: billing.URL, HTTP: billing.Client()}
+	for _, test := range []struct {
+		auth   bool
+		status int
+		want   string
+	}{
+		{false, 401, "Invalid API key"},
+		{true, 200, `"balance":74`},
+		{true, 200, `"failed_accounts":1`},
+		{true, 502, "无法获取额度"},
+	} {
+		req := httptest.NewRequest("GET", "/v1/user/balance", nil)
+		if test.auth {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		w := httptest.NewRecorder()
+		serve(w, req)
+		if w.Code != test.status || !strings.Contains(w.Body.String(), test.want) || strings.Contains(w.Body.String(), "fake") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if before != next.Load() {
+		t.Fatal("balance query changed chat rotation")
 	}
 }

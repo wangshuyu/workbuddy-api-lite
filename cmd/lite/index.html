@@ -165,7 +165,7 @@ label{display:block;margin:0 0 14px}form input{margin-top:6px}#logs{max-height:6
 <p>所有客户端共用此设置。优先账号不可用时，系统会尝试其他账号。下一次请求仍从优先账号开始。</p>
 <div class="row"><select id="priority" aria-label="优先使用账号" style="min-width:0;flex:1 1 220px;max-width:100%;border:1px solid #d7dfe4;background:white;padding:11px;border-radius:9px;font:inherit"></select>
 <button class="go" id="savePriority" disabled>保存设置</button></div>
-<small id="priorityState" role="status" style="display:block;margin-top:12px;overflow-wrap:anywhere"></small></article><article><h2>Base URL</h2><code id="base"></code></article><article><div class="row"><h2>API Key</h2><button id="show">显示密钥</button></div><small>密钥将在 30 秒后自动隐藏。</small><code id="key" hidden></code></article><article><div class="row"><h2>可用接口</h2><a href="#models">查看模型列表 →</a></div><code>GET   /v1/models</code><code>POST  /v1/chat/completions</code><p>支持流式和非流式聊天。请求头使用 Authorization: Bearer &lt;API Key&gt;。</p></article></section>
+<small id="priorityState" role="status" style="display:block;margin-top:12px;overflow-wrap:anywhere"></small></article><article><h2>Base URL</h2><code id="base"></code></article><article><div class="row"><h2>API Key</h2><button id="show">显示密钥</button></div><small>密钥将在 30 秒后自动隐藏。</small><code id="key" hidden></code></article><article><div class="row"><h2>可用接口</h2><a href="#models">查看模型列表 →</a></div><code>GET   /v1/models</code><code>GET   /v1/user/balance</code><code>POST  /v1/chat/completions</code><code>POST  /v1/responses</code><p>额度按 WorkBuddy 积分汇总。支持流式和非流式聊天。请求头使用 Authorization: Bearer &lt;API Key&gt;。</p></article></section>
 <section id="security" hidden><h1>账号与密码</h1><p>保存后需要重新登录，API Key 保持不变。</p><form id="changeEmail"><h2>修改登录邮箱</h2>
 <p style="overflow-wrap:anywhere">当前账号 <strong id="currentEmail"></strong></p>
 <label>新邮箱<input id="newEmail" type="email" autocomplete="username" maxlength="254" required></label>
@@ -322,7 +322,7 @@ async function testModel(id){
 function renderModels(){
  const stats=new Map()
  for(const r of reqs){
-  if(!r.Model||r.Path!=='/v1/chat/completions'||r.Mode==='测试')continue
+  if(!r.Model||!['/v1/chat/completions','/v1/responses'].includes(r.Path)||r.Mode==='测试')continue
   const item=stats.get(r.Model)||{n:0,ok:0}
   item.n++;if(!r.Note&&r.Status>=200&&r.Status<300)item.ok++
   stats.set(r.Model,item)

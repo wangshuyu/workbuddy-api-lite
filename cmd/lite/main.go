@@ -225,7 +225,7 @@ func modelAPI(w http.ResponseWriter, r *http.Request, console bool) {
 		rec.Method = r.Method
 	}
 	switch r.URL.Path {
-	case "/v1/models", "/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/embeddings":
+	case "/v1/models", "/v1/user/balance", "/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/embeddings":
 		rec.Path = r.URL.Path
 	}
 	defer func() {
@@ -246,7 +246,32 @@ func modelAPI(w http.ResponseWriter, r *http.Request, console bool) {
 		reject(401, "Invalid API key")
 		return
 	}
+	if !console && r.URL.Path == "/v1/user/balance" && r.Method == "GET" {
+		rec.Mode = "额度"
+		accounts := snapshot()
+		if len(accounts) == 0 {
+			reject(503, "请先添加账号")
+			return
+		}
+		result := queryBalance(r.Context(), accounts)
+		rec.Attempts = len(accounts)
+		if r.Context().Err() != nil {
+			reject(504, "额度查询中断")
+			return
+		}
+		if result.Accounts == 0 {
+			reject(502, "无法获取额度，请检查账号授权或稍后重试")
+			return
+		}
+		if result.Failed > 0 {
+			rec.Note = "仅汇总查询成功的账号"
+		}
+		reply(w, result)
+		return
+	}
 	models := r.URL.Path == "/v1/models" && r.Method == "GET"
+	responses := !console && r.URL.Path == "/v1/responses"
+	var specs map[string]responseTool
 	var q struct {
 		Model    string
 		Stream   bool
@@ -269,12 +294,19 @@ func modelAPI(w http.ResponseWriter, r *http.Request, console bool) {
 			body, _ = json.Marshal(obj{"model": q.Model, "messages": []obj{{"role": "user", "content": "Reply only with OK."}}, "max_tokens": 32, "stream": false})
 		}
 	} else if !models {
-		if r.URL.Path != "/v1/chat/completions" || r.Method != "POST" {
+		if (!responses && r.URL.Path != "/v1/chat/completions") || r.Method != "POST" {
 			reject(404, "Unknown endpoint")
 			return
 		}
 		var err error
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<20))
+		if responses && err == nil {
+			body, specs, err = responsesToChat(body)
+			if err != nil {
+				reject(400, err.Error())
+				return
+			}
+		}
 		if err != nil || json.Unmarshal(body, &q) != nil || len(q.Messages) == 0 || q.Model == "" {
 			reject(400, "Invalid chat request")
 			return
@@ -352,7 +384,12 @@ func modelAPI(w http.ResponseWriter, r *http.Request, console bool) {
 			continue
 		}
 		defer rc.Close()
-		if q.Stream {
+		if responses {
+			e = writeResponse(w, rc, q.Model, q.Stream, upstream.ToolNameAllowlist(body), specs)
+			if e != nil && !q.Stream {
+				reject(502, "上游响应不完整")
+			}
+		} else if q.Stream {
 			e = upstream.Stream(w, rc)
 		} else {
 			var v obj
